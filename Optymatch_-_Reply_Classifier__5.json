@@ -1,0 +1,684 @@
+{
+  "name": "Optymatch - Reply Classifier",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "q": "from:jayyc859@gmail.com"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        0
+      ],
+      "id": "70ada31f-c944-4733-bcbb-ff5055c6e8fe",
+      "name": "1 Gmail Trigger - Reply Received",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "IrkB3Fyk8pMDWlRy",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const msg = $('1 Gmail Trigger - Reply Received').first().json;\nconst rows = $input.all().map(i => i.json);\nconst fromRaw = String((msg.from && msg.from.value && msg.from.value[0] && msg.from.value[0].address) || (msg.from && msg.from.text) || msg.from || msg.sender || msg.sender_email || '');\nconst m = fromRaw.match(/[\\w.+-]+@[\\w-]+\\.[\\w.-]+/);\nconst sender_email = (m ? m[0] : fromRaw).toLowerCase().trim();\nconst subject = String(msg.subject || '');\nlet raw = String(msg.text || msg.textPlain || msg.snippet || msg.body || '');\nif (!raw && msg.html) raw = String(msg.html).replace(/<[^>]+>/g, ' ');\nconst reply_text = raw.split(/\\r?\\n/).map(l => l.trim()).filter(l => l && !l.startsWith('>') && !/^(Company|Role):/i.test(l) && !/^On .+wrote:$/i.test(l)).join('\\n').trim();\nconst hay = (subject + '\\n' + reply_text).toLowerCase();\nlet row = rows.find(r => sender_email && String(r.hr_email || '').toLowerCase().trim() === sender_email);\nif (!row) row = rows.find(r => r.company && hay.includes(String(r.company).toLowerCase().trim()));\nrow = row || {};\nreturn [{ json: { matched: !!row.company, company: row.company || '', hr_name: row.hr_name || '', hr_email: row.hr_email || '', job_title: row.job_title || '', sender_email, subject, reply_text, created_at: new Date().toISOString() } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        0
+      ],
+      "id": "120fee8f-fd10-403f-b242-91160a533f30",
+      "name": "3 Match Reply"
+    },
+    {
+      "parameters": {
+        "jsCode": "const NEGATIVE = ['not relevant','not interested','out of office','unsubscribe','already have','no thanks','remove me','not a fit','no requirement','not hiring'];\nconst POSITIVE = ['sounds interesting','schedule a call',\"let's schedule\",'lets schedule','book a call','interested','share details','please share','send details','demo','discuss'];\nreturn $input.all().map(item => {\n  const j = item.json || {};\n  const text = ((j.subject || '') + '\\n' + (j.reply_text || '')).toLowerCase();\n  const is_negative = NEGATIVE.some(p => text.includes(p));\n  const is_positive = !is_negative && POSITIVE.some(p => text.includes(p));\n  const classification = is_positive ? 'Positive' : 'Not positive';\n  return { json: { ...j, classification, is_positive, reply_status: classification } };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        0
+      ],
+      "id": "ca11605e-4eb3-4875-9bb9-513c03ff6350",
+      "name": "5 Classify Reply"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "1HRpMalMoeyD-qYSGvUD1-Yxwhe7hTga8xvhYdKNtXaM",
+          "mode": "list",
+          "cachedResultName": "Optymatch Assignment - Outreach and Leads",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1HRpMalMoeyD-qYSGvUD1-Yxwhe7hTga8xvhYdKNtXaM/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Outreach",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1HRpMalMoeyD-qYSGvUD1-Yxwhe7hTga8xvhYdKNtXaM/edit#gid=0"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        224,
+        0
+      ],
+      "id": "7bcfc5e0-cdef-45fa-8788-60b9eb550524",
+      "name": "2 Get Outreach Rows",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "jauY0nkkZ2wqLFLj",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "97bf1a44-586a-4c01-a0e5-c9f417aa83b7",
+              "leftValue": "={{ $json.matched }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        672,
+        0
+      ],
+      "id": "d7db5ad5-0124-4a5e-a911-293c050bd8fb",
+      "name": "4 Guard - Row Matched?"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "9d2e5732-d0ae-48e9-8c23-93a67e3b0089",
+              "leftValue": "={{ $json.is_positive }}",
+              "rightValue": "Positive",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1120,
+        0
+      ],
+      "id": "0878f18e-c2ab-486d-a3ea-a26817cd0ed5",
+      "name": "6 Is Positive?"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1HRpMalMoeyD-qYSGvUD1-Yxwhe7hTga8xvhYdKNtXaM",
+          "mode": "list",
+          "cachedResultName": "Optymatch Assignment - Outreach and Leads",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1HRpMalMoeyD-qYSGvUD1-Yxwhe7hTga8xvhYdKNtXaM/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 1595911348,
+          "mode": "list",
+          "cachedResultName": "Leads",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1HRpMalMoeyD-qYSGvUD1-Yxwhe7hTga8xvhYdKNtXaM/edit#gid=1595911348"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "company": "={{ $json.company }}",
+            "hr_name": "={{ $json.hr_name }}",
+            "hr_email": "={{ $json.hr_email }}",
+            "job_title": "={{ $json.job_title }}",
+            "reply_text": "={{ $json.reply_text }}",
+            "created_at": "={{ $json.created_at }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "company",
+              "displayName": "company",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "hr_name",
+              "displayName": "hr_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "hr_email",
+              "displayName": "hr_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "job_title",
+              "displayName": "job_title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "reply_text",
+              "displayName": "reply_text",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "created_at",
+              "displayName": "created_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1344,
+        -96
+      ],
+      "id": "de6f4165-dd08-4799-88b3-5111919f3f0c",
+      "name": "7a Append Lead (Positive)",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "jauY0nkkZ2wqLFLj",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "1HRpMalMoeyD-qYSGvUD1-Yxwhe7hTga8xvhYdKNtXaM",
+          "mode": "list",
+          "cachedResultName": "Optymatch Assignment - Outreach and Leads",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1HRpMalMoeyD-qYSGvUD1-Yxwhe7hTga8xvhYdKNtXaM/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Outreach",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1HRpMalMoeyD-qYSGvUD1-Yxwhe7hTga8xvhYdKNtXaM/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "company": "={{ $json.company}}",
+            "reply_status": "={{ $json.reply_status}}"
+          },
+          "matchingColumns": [
+            "company"
+          ],
+          "schema": [
+            {
+              "id": "company",
+              "displayName": "company",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "job_title",
+              "displayName": "job_title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "job_post_url",
+              "displayName": "job_post_url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "hr_name",
+              "displayName": "hr_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "hr_email",
+              "displayName": "hr_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "email_source",
+              "displayName": "email_source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "email_subject",
+              "displayName": "email_subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "email_body",
+              "displayName": "email_body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "sent_at",
+              "displayName": "sent_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "reply_status",
+              "displayName": "reply_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "row_number",
+              "displayName": "row_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "readOnly": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1344,
+        96
+      ],
+      "id": "48a77dc4-21d7-46f7-a482-a8b00734b0e3",
+      "name": "7b Update Outreach (Not positive)",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "jauY0nkkZ2wqLFLj",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "1HRpMalMoeyD-qYSGvUD1-Yxwhe7hTga8xvhYdKNtXaM",
+          "mode": "list",
+          "cachedResultName": "Optymatch Assignment - Outreach and Leads",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1HRpMalMoeyD-qYSGvUD1-Yxwhe7hTga8xvhYdKNtXaM/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Outreach",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1HRpMalMoeyD-qYSGvUD1-Yxwhe7hTga8xvhYdKNtXaM/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "company": "={{ $('5 Classify Reply').item.json.company }}",
+            "reply_status": "Positive"
+          },
+          "matchingColumns": [
+            "company"
+          ],
+          "schema": [
+            {
+              "id": "company",
+              "displayName": "company",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "job_title",
+              "displayName": "job_title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "job_post_url",
+              "displayName": "job_post_url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "hr_name",
+              "displayName": "hr_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "hr_email",
+              "displayName": "hr_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "email_source",
+              "displayName": "email_source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "email_subject",
+              "displayName": "email_subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "email_body",
+              "displayName": "email_body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "sent_at",
+              "displayName": "sent_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "reply_status",
+              "displayName": "reply_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "row_number",
+              "displayName": "row_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "readOnly": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1568,
+        -96
+      ],
+      "id": "ddfa018a-43e9-484f-9654-b32ba1d38007",
+      "name": "7c Update Outreach (Positive)",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "jauY0nkkZ2wqLFLj",
+          "name": "Google Sheets account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "1 Gmail Trigger - Reply Received": {
+      "main": [
+        [
+          {
+            "node": "2 Get Outreach Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "3 Match Reply": {
+      "main": [
+        [
+          {
+            "node": "4 Guard - Row Matched?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "5 Classify Reply": {
+      "main": [
+        [
+          {
+            "node": "6 Is Positive?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "2 Get Outreach Rows": {
+      "main": [
+        [
+          {
+            "node": "3 Match Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "4 Guard - Row Matched?": {
+      "main": [
+        [
+          {
+            "node": "5 Classify Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "6 Is Positive?": {
+      "main": [
+        [
+          {
+            "node": "7a Append Lead (Positive)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "7b Update Outreach (Not positive)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "7a Append Lead (Positive)": {
+      "main": [
+        [
+          {
+            "node": "7c Update Outreach (Positive)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "56cc6475-6516-4e0d-b106-24937e0ae956",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "f04b3879e82f373c09c40b1bcc4e12f2aaddac95354735af1275f81f92efbaa2"
+  },
+  "nodeGroups": [],
+  "id": "queRtuhh6zhPpBM5",
+  "tags": []
+}

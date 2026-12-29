@@ -1,0 +1,434 @@
+{
+  "name": "Optymatch - Lead Outreach",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -432,
+        112
+      ],
+      "id": "ea83230c-e591-4db6-b428-b8da148306ed",
+      "name": "Start"
+    },
+    {
+      "parameters": {
+        "jsCode": "return [\n  { json: { company: 'Meesho', board: 'lever', url: 'https://api.lever.co/v0/postings/meesho?mode=json' } },\n  { json: { company: 'CRED', board: 'lever', url: 'https://api.lever.co/v0/postings/cred?mode=json' } },\n  { json: { company: 'Paytm', board: 'lever', url: 'https://api.lever.co/v0/postings/paytm?mode=json' } },\n  { json: { company: 'Swiggy', board: 'smartrecruiters', url: 'https://api.smartrecruiters.com/v1/companies/Swiggy/postings?limit=100' } },\n  { json: { company: 'Groww', board: 'greenhouse', url: 'https://boards-api.greenhouse.io/v1/boards/groww/jobs' } },\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -208,
+        112
+      ],
+      "id": "ce81b118-5a43-4a96-a859-e64cf168fd0d",
+      "name": "1 Company Boards"
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        16,
+        112
+      ],
+      "id": "dc021f3a-c8a1-4c1c-8fdf-9211dd944555",
+      "name": "2 Scrape Live Jobs"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 3 ICP Score - Best Job Per Company\n// Input: 270 items (269 Lever postings + 1 Greenhouse object with jobs[])\n// ICP: India location + volume-hiring role + fresh posting. Best 1 per company.\n\nconst HR = {\n  meesho: { company: 'Meesho', hr_name: 'Sidharth Ananthakrishnan', hr_title: 'CHRO',\n    hr_email: 'sidharth.a@meesho.com',\n    email_source: 'Name/title: People Matters 11 Dec 2026 (CHRO appointment). Email: Apollo enrichment, verified in Apollo.' },\n  cred: { company: 'CRED', hr_name: 'Harish Rajagopalan', hr_title: 'Head of Talent & Culture',\n    hr_email: 'harish.rajagopalan@cred.club',\n    email_source: 'Name/title: Darwinbox session listing 1 Dec 2026. Email: Apollo enrichment, verified in Apollo.' },\n  paytm: { company: 'Paytm', hr_name: 'Ashish Banga', hr_title: 'SVP Human Resources',\n    hr_email: 'ashish.banga@paytm.com',\n    email_source: 'Name/title: Indian Startup Times Talent Titans 2026. Email: first.last pattern @paytm.com, not verified (Apollo has no email for him).' },\n  swiggy: { company: 'Swiggy', hr_name: 'Girish Menon', hr_title: 'CHRO',\n    hr_email: 'girish.menon@swiggy.in',\n    email_source: 'Name/title: Swiggy corporate page + Hindu BusinessLine Aug 2026. Email: Apollo enrichment, verified in Apollo.' },\n  groww: { company: 'Groww', hr_name: 'Kalpana Swaminathan', hr_title: 'Head of HR',\n    hr_email: 'kalpana@groww.in',\n    email_source: 'Name/title: Indian Startup Times HR 100 list. Email: Apollo enrichment, verified in Apollo.' },\n};\n\nconst INDIA = ['india','bengaluru','bangalore','mumbai','delhi','gurugram','gurgaon','noida','hyderabad','pune','chennai','kolkata','ahmedabad','jaipur','lucknow','indore','kochi','coimbatore','remote'];\nconst VOLUME = ['engineer','developer','sales','business development','operations','support','analyst','manager','executive','associate','data','product','design'];\n\nfunction score(job) {\n  let s = 0; const why = [];\n  const loc = (job.location || '').toLowerCase();\n  if (job.country === 'IN' || INDIA.some(c => loc.includes(c))) { s += 3; why.push('India location +3'); }\n  const t = (job.job_title || '').toLowerCase();\n  if (VOLUME.some(k => t.includes(k))) { s += 2; why.push('volume-hiring role +2'); }\n  if (t.includes('intern')) { s -= 2; why.push('intern role -2'); }\n  const ageDays = job.posted_at ? (Date.now() - new Date(job.posted_at).getTime()) / 86400000 : 999;\n  if (ageDays <= 30) { s += 2; why.push('posted <30d +2'); }\n  else if (ageDays <= 90) { s += 1; why.push('posted <90d +1'); }\n  return { s, why: why.join(', ') };\n}\n\nconst jobs = [];\nfor (const item of $input.all()) {\n  const j = item.json;\n  if (Array.isArray(j.content)) {\n    // SmartRecruiters (Swiggy): one object holding content[]\n    for (const s of j.content) jobs.push({\n      slug: 'swiggy', job_title: s.name,\n    job_post_url: 'https://jobs.smartrecruiters.com/Swiggy/' + s.id,\n    location: s.location?.fullLocation || '',\n    country: (s.location?.country || '').toUpperCase(),\n    team: s.function?.label || '', posted_at: s.releasedDate,\n    });\n} else if (Array.isArray(j.jobs)) {\n    // Greenhouse (Groww): one object holding jobs[]\n    for (const g of j.jobs) jobs.push({\n      slug: 'groww', job_title: g.title, job_post_url: g.absolute_url,\n      location: g.location?.name || '', country: '',\n      team: g.departments?.[0]?.name || '', posted_at: g.updated_at,\n    });\n  } else if (j.text && j.hostedUrl) {\n    // Lever: one posting per item, company is in the URL slug\n    const slug = (j.hostedUrl.match(/jobs\\.lever\\.co\\/([^/]+)/) || [])[1] || '';\n    jobs.push({\n      slug, job_title: j.text, job_post_url: j.hostedUrl,\n      location: j.categories?.location || '', country: j.country || '',\n      team: j.categories?.team || '',\n      posted_at: j.createdAt ? new Date(j.createdAt).toISOString() : '',\n    });\n  }\n}\n\nconst best = {};\nfor (const job of jobs) {\n  if (!HR[job.slug]) continue;\n  const { s, why } = score(job);\n  const cur = best[job.slug];\n  const fresher = cur && s === cur.icp_score &&\n    new Date(job.posted_at || 0) > new Date(cur.posted_at || 0);\n  if (!cur || s > cur.icp_score || fresher) {\n    best[job.slug] = { ...job, icp_score: s, score_reasons: why };\n  }\n}\n\nreturn Object.values(best).map(j => ({ json: {\n  company: HR[j.slug].company,\n  job_title: j.job_title,\n  job_post_url: j.job_post_url,\n  location: j.location,\n  team: j.team,\n  icp_score: j.icp_score,\n  score_reasons: j.score_reasons,\n  hr_name: HR[j.slug].hr_name,\n  hr_title: HR[j.slug].hr_title,\n  hr_email: HR[j.slug].hr_email,\n  email_source: HR[j.slug].email_source,\n}}));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        112
+      ],
+      "id": "8beb0ddd-937f-4d02-a2d9-fa74e3635611",
+      "name": "3 ICP Score - Best Job Per Company"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apollo.io/api/v1/people/match",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"name\": \"{{ $json.hr_name }}\",\n  \"organization_name\": \"{{ $json.company }}\",\n  \"reveal_personal_emails\": false\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        464,
+        112
+      ],
+      "id": "570a9139-0376-4dee-b554-681d40e45369",
+      "name": "4 Apollo Enrich",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "Lwg8Cy3K9bMTaHcu",
+          "name": "Header Auth account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// 5 Merge Lead - join ICP job data with Apollo enrichment by index\nconst icp = $('3 ICP Score - Best Job Per Company').all();\nconst apollo = $input.all();\n\nreturn icp.map((item, i) => {\n  const lead = { ...item.json };\n  const person = apollo[i]?.json?.person || apollo[i]?.json || {};\n\n  if (person.email) {\n    lead.hr_email = person.email;\n    lead.email_source = 'Apollo API enrichment (people/match), email_status: ' + (person.email_status || 'unknown') + '. Name/title: public source.';\n  } else {\n    // Apollo has no email for this person - keep pattern fallback, labelled\n    lead.email_source = 'Apollo API: email unavailable. Fallback: first.last pattern, not verified.';\n  }\n\n  return { json: lead };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        688,
+        112
+      ],
+      "id": "8a0e80fb-1df4-41f9-ad4d-9ddbdbc85758",
+      "name": "5 Merge Lead"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": " https://api.groq.com/openai/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"openai/gpt-oss-120b\",\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"You write a short cold email for Optymatch.ai, a tool that helps HR teams shortlist candidates faster by matching resumes to a job description and ranking them. Write ONE email to {{ $json.hr_name }} at {{ $json.company }} about their live opening: {{ $json.job_title }}, location {{ $json.location }}. Rules: Subject mentions company and role, under 8 words. Body 70-100 words, first line mentions the exact role. One line on the pain of screening many resumes. One line on Optymatch ranking resumes against the JD. End with ONE clear ask: a 15-minute look this week. No fake numbers, no claim we already work with them. Return ONLY valid JSON, no markdown: {\\\"subject\\\":\\\"...\\\",\\\"body\\\":\\\"...\\\"}\"\n    }\n  ],\n  \"temperature\": 0.7,\n\"max_completion_tokens\": 500,\n\"reasoning_effort\": \"low\"\n}",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 15000
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        912,
+        112
+      ],
+      "id": "2402e471-872d-4d3f-b8b7-9885048db4b9",
+      "name": "6 LLM Write Email",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "SLmxC5OSrMPl84b8",
+          "name": "Groq for Email"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// 7 Parse Email - attach LLM subject/body back to lead data\nconst leads = $('5 Merge Lead').all();\n\nreturn $input.all().map((item, i) => {\n  const lead = { ...leads[i].json };\n  let raw = item.json.choices?.[0]?.message?.content || '';\n  raw = String(raw).replace(/```json|```/g, '').trim();\n  try {\n    const parsed = JSON.parse(raw);\n    lead.email_subject = parsed.subject;\n    lead.email_body = parsed.body;\n  } catch {\n    lead.email_subject = lead.company + ' - ' + lead.job_title;\n    lead.email_body = raw;\n  }\n  return { json: lead };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        112
+      ],
+      "id": "b958f33f-fe36-46ae-84f4-378eec0e41cf",
+      "name": "7 Parse Email"
+    },
+    {
+      "parameters": {
+        "sendTo": "jayyc859@gmail.com",
+        "subject": "={{ $json.email_subject }}",
+        "emailType": "text",
+        "message": "={{ $json.email_body }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.3,
+      "position": [
+        1344,
+        112
+      ],
+      "id": "7695c6ae-ad3b-4642-9f11-1b980c70fee0",
+      "name": "8 Send to Test Inbox",
+      "webhookId": "f133cf8f-15b3-4cf9-ade3-c3747f62bf84",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "IrkB3Fyk8pMDWlRy",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1HRpMalMoeyD-qYSGvUD1-Yxwhe7hTga8xvhYdKNtXaM",
+          "mode": "list",
+          "cachedResultName": "Optymatch Assignment - Outreach and Leads",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1HRpMalMoeyD-qYSGvUD1-Yxwhe7hTga8xvhYdKNtXaM/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Outreach",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1HRpMalMoeyD-qYSGvUD1-Yxwhe7hTga8xvhYdKNtXaM/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "company": "={{ $('7 Parse Email').item.json.company }}",
+            "job_title": "={{  $('7 Parse Email').item.json.job_title  }}",
+            "job_post_url": "={{  $('7 Parse Email').item.json.job_post_url  }}",
+            "hr_name": "={{  $('7 Parse Email').item.json.hr_name  }}",
+            "hr_email": "={{  $('7 Parse Email').item.json.hr_email  }}",
+            "email_source": "={{  $('7 Parse Email').item.json.email_source  }}",
+            "email_subject": "={{  $('7 Parse Email').item.json.email_subject  }}",
+            "email_body": "={{  $('7 Parse Email').item.json.email_body  }}",
+            "sent_at": "={{  $now.toISO()  }}",
+            "reply_status": "Sent"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "company",
+              "displayName": "company",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "job_title",
+              "displayName": "job_title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "job_post_url",
+              "displayName": "job_post_url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "hr_name",
+              "displayName": "hr_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "hr_email",
+              "displayName": "hr_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "email_source",
+              "displayName": "email_source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "email_subject",
+              "displayName": "email_subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "email_body",
+              "displayName": "email_body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "sent_at",
+              "displayName": "sent_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "reply_status",
+              "displayName": "reply_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1568,
+        112
+      ],
+      "id": "c9d0cc88-cb99-4797-ab52-1018f2da239c",
+      "name": "9 Log to Outreach",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "jauY0nkkZ2wqLFLj",
+          "name": "Google Sheets account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Start": {
+      "main": [
+        [
+          {
+            "node": "1 Company Boards",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "1 Company Boards": {
+      "main": [
+        [
+          {
+            "node": "2 Scrape Live Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "2 Scrape Live Jobs": {
+      "main": [
+        [
+          {
+            "node": "3 ICP Score - Best Job Per Company",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "3 ICP Score - Best Job Per Company": {
+      "main": [
+        [
+          {
+            "node": "4 Apollo Enrich",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "4 Apollo Enrich": {
+      "main": [
+        [
+          {
+            "node": "5 Merge Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "5 Merge Lead": {
+      "main": [
+        [
+          {
+            "node": "6 LLM Write Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "6 LLM Write Email": {
+      "main": [
+        [
+          {
+            "node": "7 Parse Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "7 Parse Email": {
+      "main": [
+        [
+          {
+            "node": "8 Send to Test Inbox",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "8 Send to Test Inbox": {
+      "main": [
+        [
+          {
+            "node": "9 Log to Outreach",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "e68f824f-7715-42b4-afbc-76de24b5e1dd",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "f04b3879e82f373c09c40b1bcc4e12f2aaddac95354735af1275f81f92efbaa2"
+  },
+  "nodeGroups": [],
+  "id": "JCMNjxOxsdYwFRU0",
+  "tags": []
+}
